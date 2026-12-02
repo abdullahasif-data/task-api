@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, StrictBool, StrictStr
@@ -12,11 +12,12 @@ app = FastAPI(
 )
 
 # In-memory "database": a plain list. It is wiped every time the server restarts.
-tasks = [
+SEED_TASKS = [
     {"id": 1, "title": "Learn how HTTP works", "done": True},
     {"id": 2, "title": "Build a CRUD API", "done": False},
     {"id": 3, "title": "Publish it to GitHub", "done": False},
 ]
+tasks = [dict(t) for t in SEED_TASKS]
 next_id = 4
 
 
@@ -74,8 +75,40 @@ def health():
     return {"status": "ok"}
 
 
-@app.get("/tasks", response_model=list[Task], summary="List all tasks")
-def list_tasks():
+@app.get(
+    "/tasks",
+    response_model=list[Task],
+    summary="List tasks",
+    description="Optional filters: done, search (title contains), limit and offset for pagination.",
+    responses=BAD_REQUEST,
+)
+def list_tasks(
+    done: Optional[bool] = None,
+    search: Optional[str] = None,
+    limit: Optional[int] = Query(None, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+):
+    result = tasks
+    if done is not None:
+        result = [t for t in result if t["done"] == done]
+    if search:
+        result = [t for t in result if search.lower() in t["title"].lower()]
+    end = None if limit is None else offset + limit
+    return result[offset:end]
+
+
+@app.get("/stats", summary="Task statistics", description="Counts of all, finished and open tasks.")
+def stats():
+    finished = sum(1 for t in tasks if t["done"])
+    return {"total": len(tasks), "done": finished, "open": len(tasks) - finished}
+
+
+@app.post("/reset", response_model=list[Task], summary="Reset data", description="Restores the 3 example tasks.")
+def reset():
+    global next_id
+    tasks.clear()
+    tasks.extend(dict(t) for t in SEED_TASKS)
+    next_id = 4
     return tasks
 
 
