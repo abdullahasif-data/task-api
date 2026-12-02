@@ -5,7 +5,11 @@ from pydantic import BaseModel, StrictBool, StrictStr
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from typing import Optional
 
-app = FastAPI(title="Task API")
+app = FastAPI(
+    title="Task API",
+    version="1.0",
+    description="A small to-do list API. Data lives in memory only, so it resets when the server restarts.",
+)
 
 # In-memory "database": a plain list. It is wiped every time the server restarts.
 tasks = [
@@ -39,6 +43,20 @@ class TaskUpdate(BaseModel):
     done: Optional[StrictBool] = None
 
 
+class Task(BaseModel):
+    id: int
+    title: str
+    done: bool
+
+
+class ErrorResponse(BaseModel):
+    error: str
+
+
+BAD_REQUEST = {400: {"model": ErrorResponse, "description": "Invalid or missing input"}}
+NOT_FOUND = {404: {"model": ErrorResponse, "description": "No task with that id"}}
+
+
 def find_task(task_id: int):
     for task in tasks:
         if task["id"] == task_id:
@@ -46,27 +64,34 @@ def find_task(task_id: int):
     raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
 
 
-@app.get("/")
+@app.get("/", summary="API info", description="Describes this API and lists its main endpoints.")
 def root():
     return {"name": "Task API", "version": "1.0", "endpoints": ["/tasks"]}
 
 
-@app.get("/health")
+@app.get("/health", summary="Health check", description="Returns ok if the server is alive.")
 def health():
     return {"status": "ok"}
 
 
-@app.get("/tasks")
+@app.get("/tasks", response_model=list[Task], summary="List all tasks")
 def list_tasks():
     return tasks
 
 
-@app.get("/tasks/{task_id}")
+@app.get("/tasks/{task_id}", response_model=Task, summary="Get one task", responses={**NOT_FOUND, **BAD_REQUEST})
 def get_task(task_id: int):
     return find_task(task_id)
 
 
-@app.post("/tasks", status_code=201)
+@app.post(
+    "/tasks",
+    status_code=201,
+    response_model=Task,
+    summary="Create a task",
+    description="Send {\"title\": \"...\"}. The server assigns the id and sets done to false.",
+    responses=BAD_REQUEST,
+)
 def create_task(body: TaskCreate):
     global next_id
     title = body.title.strip()
@@ -78,7 +103,13 @@ def create_task(body: TaskCreate):
     return task
 
 
-@app.put("/tasks/{task_id}")
+@app.put(
+    "/tasks/{task_id}",
+    response_model=Task,
+    summary="Update a task",
+    description="Send title and/or done. At least one is required.",
+    responses={**NOT_FOUND, **BAD_REQUEST},
+)
 def update_task(task_id: int, body: TaskUpdate):
     task = find_task(task_id)
     if body.title is None and body.done is None:
@@ -92,7 +123,13 @@ def update_task(task_id: int, body: TaskUpdate):
     return task
 
 
-@app.delete("/tasks/{task_id}", status_code=204)
+@app.delete(
+    "/tasks/{task_id}",
+    status_code=204,
+    response_class=Response,
+    summary="Delete a task",
+    responses={**NOT_FOUND, **BAD_REQUEST},
+)
 def delete_task(task_id: int):
     tasks.remove(find_task(task_id))
     return Response(status_code=204)  # 204 = success, empty body
