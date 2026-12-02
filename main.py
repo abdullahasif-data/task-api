@@ -69,12 +69,6 @@ def init_db():
 
 init_db()
 
-# In-memory list: still used by the routes until the next stages move them to SQL.
-tasks = [{"id": i + 1, "title": t, "done": bool(d)} for i, (t, d) in enumerate(SEED_TITLES)]
-next_id = 4
-SEED_TASKS = [dict(t) for t in tasks]
-
-
 @app.exception_handler(StarletteHTTPException)
 async def http_error_handler(request, exc):
     # Every error (404, 405, ...) comes back as {"error": "..."} instead of FastAPI's default {"detail": "..."}.
@@ -124,13 +118,6 @@ def find_task(conn, task_id: int):
     return row_to_task(row)
 
 
-def find_memory_task(task_id: int):  # temporary: removed once every route uses SQL
-    for task in tasks:
-        if task["id"] == task_id:
-            return task
-    raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-
-
 @app.get("/", summary="API info", description="Describes this API and lists its main endpoints.")
 def root():
     return {"name": "Task API", "version": "1.0", "endpoints": ["/tasks"]}
@@ -174,17 +161,19 @@ def list_tasks(
 
 @app.get("/stats", summary="Task statistics", description="Counts of all, finished and open tasks.")
 def stats():
-    finished = sum(1 for t in tasks if t["done"])
-    return {"total": len(tasks), "done": finished, "open": len(tasks) - finished}
+    with closing(connect()) as conn:
+        row = conn.execute("SELECT COUNT(*) AS total, COALESCE(SUM(done), 0) AS done FROM tasks").fetchone()
+    return {"total": row["total"], "done": row["done"], "open": row["total"] - row["done"]}
 
 
 @app.post("/reset", response_model=list[Task], summary="Reset data", description="Restores the 3 example tasks.")
 def reset():
-    global next_id
-    tasks.clear()
-    tasks.extend(dict(t) for t in SEED_TASKS)
-    next_id = 4
-    return tasks
+    with closing(connect()) as conn:
+        with conn:  # one transaction: wipe, restart ids at 1, re-insert the 3 examples
+            conn.execute("DELETE FROM tasks")
+            conn.execute("DELETE FROM sqlite_sequence WHERE name = 'tasks'")
+            conn.executemany("INSERT INTO tasks (title, done) VALUES (?, ?)", SEED_TITLES)
+        return [row_to_task(r) for r in conn.execute("SELECT * FROM tasks ORDER BY id").fetchall()]
 
 
 @app.get("/tasks/{task_id}", response_model=Task, summary="Get one task", responses={**NOT_FOUND, **BAD_REQUEST})
@@ -219,16 +208,20 @@ def create_task(body: TaskCreate):
     responses={**NOT_FOUND, **BAD_REQUEST},
 )
 def update_task(task_id: int, body: TaskUpdate):
-    task = find_memory_task(task_id)
-    if body.title is None and body.done is None:
-        raise HTTPException(status_code=400, detail="send title and/or done")
-    if body.title is not None:
-        if not body.title.strip():
-            raise HTTPException(status_code=400, detail="title must not be empty")
-        task["title"] = body.title.strip()
-    if body.done is not None:
-        task["done"] = body.done
-    return task
+    with closing(connect()) as conn:
+        task = find_task(conn, task_id)
+        if body.title is None and body.done is None:
+            raise HTTPException(status_code=400, detail="send title and/or done")
+        title, done = task["title"], task["done"]
+        if body.title is not None:
+            if not body.title.strip():
+                raise HTTPException(status_code=400, detail="title must not be empty")
+            title = body.title.strip()
+        if body.done is not None:
+            done = body.done
+        with conn:
+            conn.execute("UPDATE tasks SET title = ?, done = ? WHERE id = ?", (title, 1 if done else 0, task_id))
+        return find_task(conn, task_id)
 
 
 @app.delete(
@@ -239,5 +232,8 @@ def update_task(task_id: int, body: TaskUpdate):
     responses={**NOT_FOUND, **BAD_REQUEST},
 )
 def delete_task(task_id: int):
-    tasks.remove(find_memory_task(task_id))
+    with closing(connect()) as conn:
+        find_task(conn, task_id)  # 404 if it does not exist
+        with conn:
+            conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
     return Response(status_code=204)  # 204 = success, empty body
