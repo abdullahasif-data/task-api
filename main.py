@@ -1,8 +1,9 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel, StrictStr
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, StrictBool, StrictStr
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from typing import Optional
 
 app = FastAPI(title="Task API")
 
@@ -31,6 +32,11 @@ async def validation_error_handler(request, exc):
 
 class TaskCreate(BaseModel):
     title: StrictStr
+
+
+class TaskUpdate(BaseModel):
+    title: Optional[StrictStr] = None
+    done: Optional[StrictBool] = None
 
 
 def find_task(task_id: int):
@@ -70,3 +76,23 @@ def create_task(body: TaskCreate):
     next_id += 1  # ids are never reused, even after a delete
     tasks.append(task)
     return task
+
+
+@app.put("/tasks/{task_id}")
+def update_task(task_id: int, body: TaskUpdate):
+    task = find_task(task_id)
+    if body.title is None and body.done is None:
+        raise HTTPException(status_code=400, detail="send title and/or done")
+    if body.title is not None:
+        if not body.title.strip():
+            raise HTTPException(status_code=400, detail="title must not be empty")
+        task["title"] = body.title.strip()
+    if body.done is not None:
+        task["done"] = body.done
+    return task
+
+
+@app.delete("/tasks/{task_id}", status_code=204)
+def delete_task(task_id: int):
+    tasks.remove(find_task(task_id))
+    return Response(status_code=204)  # 204 = success, empty body
