@@ -1,0 +1,84 @@
+# Task API
+
+A small to-do list API built with Python and FastAPI. It supports the four CRUD operations
+(create, read, update, delete) on tasks, with data kept **in memory** (no database, no files).
+Interactive documentation is available in Swagger UI at `/docs`.
+
+Built for FlyRank Internship, Backend Track, Week 2, Assignment A1.
+
+## Install and run
+
+Requires Python 3.10+.
+
+```bash
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+uvicorn main:app --reload
+```
+
+The server starts at <http://localhost:8000>. Open <http://localhost:8000/docs> for Swagger UI.
+
+(After the first install, running the app again is just `uvicorn main:app --reload`.)
+
+## Endpoints
+
+| Method | Path | What it does | Success | Errors |
+|--------|------|--------------|---------|--------|
+| GET | `/` | API name, version and endpoint list | 200 | |
+| GET | `/health` | Health check, returns `{"status": "ok"}` | 200 | |
+| GET | `/tasks` | List all tasks (supports filters, see below) | 200 | 400 |
+| GET | `/tasks/{id}` | Get one task | 200 | 404 |
+| POST | `/tasks` | Create a task from `{"title": "..."}` | 201 | 400 |
+| PUT | `/tasks/{id}` | Update `title` and/or `done` | 200 | 400, 404 |
+| DELETE | `/tasks/{id}` | Delete a task (empty response body) | 204 | 404 |
+| GET | `/stats` | `{"total", "done", "open"}` counts | 200 | |
+| POST | `/reset` | Restore the 3 example tasks | 200 | |
+
+A task looks like `{"id": 1, "title": "Buy milk", "done": false}`.
+
+Every error is JSON in the form `{"error": "Task 99 not found"}`:
+
+- **400** when input is invalid (missing, empty or wrongly typed `title`/`done`, empty PUT body, non-numeric id, bad query value)
+- **404** when no task has the requested id
+
+### Extras: filtering, search and pagination
+
+`GET /tasks` accepts optional query parameters that can be combined:
+
+| Parameter | Example | Effect |
+|-----------|---------|--------|
+| `done` | `/tasks?done=true` | Only finished (`true`) or open (`false`) tasks |
+| `search` | `/tasks?search=milk` | Tasks whose title contains the word (case-insensitive) |
+| `limit` | `/tasks?limit=2` | Return at most N tasks (1 to 100) |
+| `offset` | `/tasks?limit=2&offset=2` | Skip the first N tasks |
+
+Real APIs paginate because a list can grow to millions of rows. Returning everything would be slow,
+waste bandwidth and memory, and could crash the client. Pages keep every response small and predictable.
+
+## Example `curl -i` output
+
+<!-- TODO: start the server, run `bash scripts/demo.sh`, and paste the real output of the POST step here. -->
+
+```text
+PASTE the real output of:
+curl -i -X POST http://localhost:8000/tasks -H "Content-Type: application/json" -d '{"title":"Buy milk"}'
+```
+
+## Swagger UI
+
+<!-- TODO: open http://localhost:8000/docs, run the full CRUD cycle with "Try it out", take a screenshot,
+     save it as docs/swagger.png, then replace this comment with: ![Swagger UI](docs/swagger.png) -->
+
+## The mortality experiment
+
+<!-- TODO: create a few tasks, restart the server, run GET /tasks, then write your own two sentences about what
+     happened and why. -->
+
+## Project layout
+
+```
+main.py            the whole API
+requirements.txt   dependencies (fastapi, uvicorn)
+scripts/demo.sh    runs the full CRUD cycle with curl -i
+```
