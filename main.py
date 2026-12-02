@@ -1,5 +1,6 @@
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.exceptions import RequestValidationError
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, StrictBool, StrictStr
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -10,6 +11,21 @@ app = FastAPI(
     version="1.0",
     description="A small to-do list API. Data lives in memory only, so it resets when the server restarts.",
 )
+
+
+def custom_openapi():
+    # FastAPI documents a 422 for every endpoint, but this API reports invalid input as 400, so hide the 422.
+    if app.openapi_schema:
+        return app.openapi_schema
+    schema = get_openapi(title=app.title, version=app.version, description=app.description, routes=app.routes)
+    for path in schema["paths"].values():
+        for operation in path.values():
+            operation["responses"].pop("422", None)
+    app.openapi_schema = schema
+    return schema
+
+
+app.openapi = custom_openapi
 
 # In-memory "database": a plain list. It is wiped every time the server restarts.
 SEED_TASKS = [
@@ -31,7 +47,7 @@ async def http_error_handler(request, exc):
 async def validation_error_handler(request, exc):
     # FastAPI answers bad input with 422 by default; this assignment asks for 400 + {"error": "..."}.
     first = exc.errors()[0]
-    where = ".".join(str(part) for part in first["loc"] if part != "body") or "body"
+    where = ".".join(str(p) for p in first["loc"] if p != "body" and not isinstance(p, int)) or "body"
     return JSONResponse(status_code=400, content={"error": f"Invalid {where}: {first['msg']}"})
 
 

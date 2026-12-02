@@ -58,12 +58,18 @@ waste bandwidth and memory, and could crash the client. Pages keep every respons
 
 ## Example `curl -i` output
 
-<!-- TODO: start the server, run `bash scripts/demo.sh`, and paste the real output of the POST step here. -->
-
 ```text
-PASTE the real output of:
-curl -i -X POST http://localhost:8000/tasks -H "Content-Type: application/json" -d '{"title":"Buy milk"}'
+$ curl -i -X POST http://localhost:8000/tasks -H "Content-Type: application/json" -d '{"title":"Buy milk"}'
+HTTP/1.1 201 Created
+date: Wed, 02 Dec 2026 12:58:17 GMT
+server: uvicorn
+content-length: 40
+content-type: application/json
+
+{"id":4,"title":"Buy milk","done":false}
 ```
+
+Run the whole cycle (all status codes) with `bash scripts/demo.sh` while the server is running.
 
 ## Swagger UI
 
