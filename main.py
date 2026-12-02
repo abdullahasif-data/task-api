@@ -202,14 +202,13 @@ def get_task(task_id: int):
     responses=BAD_REQUEST,
 )
 def create_task(body: TaskCreate):
-    global next_id
     title = body.title.strip()
     if not title:
         raise HTTPException(status_code=400, detail="title must not be empty")
-    task = {"id": next_id, "title": title, "done": False}
-    next_id += 1  # ids are never reused, even after a delete
-    tasks.append(task)
-    return task
+    with closing(connect()) as conn:
+        with conn:  # commits on success, rolls back on error
+            cur = conn.execute("INSERT INTO tasks (title, done) VALUES (?, ?)", (title, 0))
+        return find_task(conn, cur.lastrowid)  # the id was assigned by the database
 
 
 @app.put(
