@@ -112,7 +112,19 @@ BAD_REQUEST = {400: {"model": ErrorResponse, "description": "Invalid or missing 
 NOT_FOUND = {404: {"model": ErrorResponse, "description": "No task with that id"}}
 
 
-def find_task(task_id: int):
+def row_to_task(row):
+    """SQLite stores done as 0/1; the API shows it as true/false."""
+    return {"id": row["id"], "title": row["title"], "done": bool(row["done"])}
+
+
+def find_task(conn, task_id: int):
+    row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+    return row_to_task(row)
+
+
+def find_memory_task(task_id: int):  # temporary: removed once every route uses SQL
     for task in tasks:
         if task["id"] == task_id:
             return task
@@ -142,13 +154,22 @@ def list_tasks(
     limit: Optional[int] = Query(None, ge=1, le=100),
     offset: int = Query(0, ge=0),
 ):
-    result = tasks
+    sql = "SELECT * FROM tasks"
+    where, params = [], []
     if done is not None:
-        result = [t for t in result if t["done"] == done]
+        where.append("done = ?")
+        params.append(1 if done else 0)
     if search:
-        result = [t for t in result if search.lower() in t["title"].lower()]
-    end = None if limit is None else offset + limit
-    return result[offset:end]
+        # LIKE is case-insensitive for ASCII; escape % and _ so they match literally
+        escaped = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        where.append("title LIKE ? ESCAPE '\\'")
+        params.append(f"%{escaped}%")
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY id LIMIT ? OFFSET ?"
+    params += [-1 if limit is None else limit, offset]  # LIMIT -1 means "no limit" in SQLite
+    with closing(connect()) as conn:
+        return [row_to_task(r) for r in conn.execute(sql, params).fetchall()]
 
 
 @app.get("/stats", summary="Task statistics", description="Counts of all, finished and open tasks.")
@@ -168,7 +189,8 @@ def reset():
 
 @app.get("/tasks/{task_id}", response_model=Task, summary="Get one task", responses={**NOT_FOUND, **BAD_REQUEST})
 def get_task(task_id: int):
-    return find_task(task_id)
+    with closing(connect()) as conn:
+        return find_task(conn, task_id)
 
 
 @app.post(
@@ -198,7 +220,7 @@ def create_task(body: TaskCreate):
     responses={**NOT_FOUND, **BAD_REQUEST},
 )
 def update_task(task_id: int, body: TaskUpdate):
-    task = find_task(task_id)
+    task = find_memory_task(task_id)
     if body.title is None and body.done is None:
         raise HTTPException(status_code=400, detail="send title and/or done")
     if body.title is not None:
@@ -218,5 +240,5 @@ def update_task(task_id: int, body: TaskUpdate):
     responses={**NOT_FOUND, **BAD_REQUEST},
 )
 def delete_task(task_id: int):
-    tasks.remove(find_task(task_id))
+    tasks.remove(find_memory_task(task_id))
     return Response(status_code=204)  # 204 = success, empty body
