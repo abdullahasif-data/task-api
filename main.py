@@ -5,11 +5,15 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, StrictBool, StrictStr
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from typing import Optional
+import os
+import sqlite3
+from contextlib import closing
+from pathlib import Path
 
 app = FastAPI(
     title="Task API",
-    version="1.0",
-    description="A small to-do list API. Data lives in memory only, so it resets when the server restarts.",
+    version="2.0",
+    description="A small to-do list API. Tasks are stored in a SQLite database (tasks.db), so they survive restarts.",
 )
 
 
@@ -27,14 +31,48 @@ def custom_openapi():
 
 app.openapi = custom_openapi
 
-# In-memory "database": a plain list. It is wiped every time the server restarts.
-SEED_TASKS = [
-    {"id": 1, "title": "Learn how HTTP works", "done": True},
-    {"id": 2, "title": "Build a CRUD API", "done": False},
-    {"id": 3, "title": "Publish it to GitHub", "done": False},
+# ---------------------------------------------------------------------------
+# Storage layer: SQLite. The database is a single file, created automatically.
+# ---------------------------------------------------------------------------
+DB_PATH = os.environ.get("TASKS_DB", str(Path(__file__).resolve().parent / "tasks.db"))
+
+SEED_TITLES = [
+    ("Learn how HTTP works", 1),
+    ("Build a CRUD API", 0),
+    ("Publish it to GitHub", 0),
 ]
-tasks = [dict(t) for t in SEED_TASKS]
+
+
+def connect():
+    """Open a connection. One per request: sqlite3 connections must not be shared between threads."""
+    conn = sqlite3.connect(DB_PATH, timeout=10)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_db():
+    """Create tasks.db and the tasks table if missing, then seed 3 tasks only if the table is empty."""
+    with closing(connect()) as conn:
+        conn.execute("BEGIN IMMEDIATE")  # take the write lock so two processes cannot both seed
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS tasks (
+                   id    INTEGER PRIMARY KEY AUTOINCREMENT,
+                   title TEXT NOT NULL,
+                   done  INTEGER NOT NULL DEFAULT 0
+               )"""
+        )
+        (count,) = conn.execute("SELECT COUNT(*) FROM tasks").fetchone()
+        if count == 0:
+            conn.executemany("INSERT INTO tasks (title, done) VALUES (?, ?)", SEED_TITLES)
+        conn.commit()  # seeding is one transaction: all three tasks or none
+
+
+init_db()
+
+# In-memory list: still used by the routes until the next stages move them to SQL.
+tasks = [{"id": i + 1, "title": t, "done": bool(d)} for i, (t, d) in enumerate(SEED_TITLES)]
 next_id = 4
+SEED_TASKS = [dict(t) for t in tasks]
 
 
 @app.exception_handler(StarletteHTTPException)
